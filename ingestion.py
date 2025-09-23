@@ -1,7 +1,8 @@
 from importlib.metadata import metadata
 
 from dotenv import load_dotenv
-from langchain_community.vectorstores import Chroma
+from langchain_chroma import Chroma
+
 from langchain_core.documents import Document
 from langchain_groq import ChatGroq
 from langchain import text_splitter
@@ -119,39 +120,46 @@ async def index_documents_async(documents: List[Document], batch_size: int = 50)
 
 
 def run_llm(query):
-    pass
+
     embeddings = embeeding_model()
     chat = llm_model()
-    #croma db
-    dosearch = Chroma()
-    retrival_qa_chat_chain = hub.pull('langchain-ai/retrieval-qa-chat')
-    stuff_documents_chain = create_stuff_documents_chain(
-      chat,retrival_qa_chat_chain
-    )
-    qa = create_retrieval_chain(
-        retriever=dosearch.as_retriever(),combine_docs_chain=stuff_documents_chain
+    vectorstore = Chroma(
+        embedding_function=embeddings,
+        persist_directory="chroma_db"
     )
 
-    result = qa.invoke(input={'input' : query})
+    retriever = vectorstore.as_retriever()
+    qa_chain = hub.pull('langchain-ai/retrieval-qa-chat')
+    stuff_chain = create_stuff_documents_chain(llm=chat,prompt=qa_chain)
+    retrieval_chain = create_retrieval_chain(
+        retriever=retriever,
+        combine_docs_chain=stuff_chain
+    )
+    result = retrieval_chain.invoke({"input": query})
     return result
 
+
 async def main():
-    """ This is the main method logic will go here"""
     log_header("DOCUMENT INGESTION PIPELINE")
-    log_info("Tavily Crawl Starting to Crawl documents",Colors.PURPLE)
+    log_info("Tavily Crawl Starting to Crawl documents", Colors.PURPLE)
 
     site_map = tavily_map.invoke("https://python.langchain.com")
-    url_batches = chunk_urls(urls=list(site_map['results']),chunk_size=5)
+    url_batches = chunk_urls(urls=list(site_map['results']), chunk_size=5)
 
-    log_info(f"Url converted into batches : {len(site_map['results'])} to batches is {len(url_batches)}")
+    log_info(f"URL batches created: {len(site_map['results'])} total -> {len(url_batches)} batches")
 
     all_docs = await async_extract(urls_batches=url_batches)
-    text_splitter = RecursiveCharacterTextSplitter(chunk_size=4000,chunk_overlap=200)
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=4000, chunk_overlap=200)
     splitted_docs = text_splitter.split_documents(all_docs)
-    print(splitted_docs)
+    log_info("Documents split successfully")
 
-    log_info("document splitted successfully")
+    await index_documents_async(splitted_docs)
+
+    # result = run_llm(query="Langchain created by whom?")
+    # print(result)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    query = "LangChain created by whom?"
+    result = run_llm(query)
+    print(result)
